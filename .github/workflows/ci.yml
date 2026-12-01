@@ -37,3 +37,27 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt
       - run: python -m playwright install --with-deps chromium
       - run: python scripts/ui_smoke.py
+
+  public-stack:
+    runs-on: ubuntu-latest
+    env:
+      GROUNDED_DOMAIN: localhost
+      RAG_PROVIDER: demo
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - run: docker compose -f compose.public.yaml up -d --build --wait
+      - name: Verify TLS, uploads and account isolation
+        run: |
+          for attempt in {1..30}; do
+            docker compose -f compose.public.yaml cp edge:/data/caddy/pki/authorities/local/root.crt /tmp/grounded-ca.crt && break
+            sleep 1
+          done
+          curl --retry 10 --retry-all-errors --cacert /tmp/grounded-ca.crt https://localhost/health
+          python scripts/public_smoke.py https://localhost --ca /tmp/grounded-ca.crt
+      - if: always()
+        run: docker compose -f compose.public.yaml down -v

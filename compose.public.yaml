@@ -1,0 +1,87 @@
+name: grounded-public
+services:
+  edge:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    environment:
+      GROUNDED_DOMAIN: ${GROUNDED_DOMAIN:?Set the public DNS hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+      - caddy-config:/config
+    networks:
+      front:
+        ipv4_address: 172.29.143.2
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+
+  app:
+    build: .
+    environment:
+      RAG_PUBLIC_ORIGIN: https://${GROUNDED_DOMAIN:?Set the public DNS hostname}
+      RAG_PDF_PARSER_URL: http://parser:8100
+      RAG_GOOGLE_CLIENT_ID: ${RAG_GOOGLE_CLIENT_ID:-}
+      RAG_PROVIDER: ${RAG_PROVIDER:-ollama}
+      RAG_CHAT_MODEL: ${RAG_CHAT_MODEL:-qwen2.5:3b}
+      RAG_EMBED_MODEL: ${RAG_EMBED_MODEL:-nomic-embed-text}
+      RAG_OLLAMA_URL: http://ollama:11434
+      RAG_DATA_DIR: /app/data
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      FORWARDED_ALLOW_IPS: 172.29.143.2
+      RAG_MAX_CHUNKS: ${RAG_MAX_CHUNKS:-1500}
+      OPENBLAS_NUM_THREADS: 1
+    volumes:
+      - accounts-and-documents:/app/data
+    networks: [front, parsing, models]
+    read_only: true
+    tmpfs: ["/tmp:size=96m,mode=1777"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 2g
+    pids_limit: 128
+    depends_on:
+      parser:
+        condition: service_healthy
+    restart: unless-stopped
+
+  parser:
+    build: .
+    command: ["python", "-m", "uvicorn", "grounded.pdf_parser:app", "--host", "0.0.0.0", "--port", "8100"]
+    networks: [parsing]
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 24
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:0.40.18@sha256:1cabd20e1762a7a8444bf4a7110b346d923cd77ab6c97c984434140638c913ec
+    profiles: [local]
+    volumes: [ollama-models:/root/.ollama]
+    networks: [models]
+    restart: unless-stopped
+
+networks:
+  front:
+    ipam:
+      config: [{subnet: 172.29.143.0/24}]
+  parsing:
+    internal: true
+  models: {}
+volumes:
+  accounts-and-documents: {}
+  ollama-models: {}
+  certificates: {}
+  caddy-config: {}

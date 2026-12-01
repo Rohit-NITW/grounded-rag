@@ -72,9 +72,9 @@ Ollama calls `/api/embed` and `/api/chat`. OpenAI calls `/v1/embeddings` and `/v
 
 ## API and interface
 
-The UI and REST API are served by the same FastAPI app. No CORS grant is needed. Model keys never reach the browser. An optional static bearer token protects all `/api/*` routes. The UI keeps it in memory, not local storage. It is a single shared workspace, not an authorization boundary between users.
+The same-origin UI and REST API use revocable HTTP-only sessions. The server resolves each session to a random account ID and opens the corresponding account directory before any document operation. Identical uploads deduplicate independently within each library. Existing operator indexes remain separate. Browser writes require a custom header, and requests carrying an Origin must match the configured origin.
 
-Uploads run parsing and embedding in the thread pool. Ordinary blocking service calls use FastAPI's synchronous endpoint thread handling. SQLite transactions protect storage correctness but there is no background ingestion queue, cancellation, rate limiter, or global concurrency budget.
+Uploads and model calls use the thread pool. The server limits concurrent writes and keeps rate counters in SQLite. In the public Compose stack a private, resource-limited parser processes PDFs without access to the account data volume. See [public deployment](PUBLIC_DEPLOYMENT.md).
 
 Request logs contain generated request ID, method, status, and elapsed time, not the question or document body. Responses expose retrieval/generation timing and available generation token usage. Embedding token usage is not aggregated. There is no external telemetry exporter.
 
@@ -94,7 +94,7 @@ The included results show no hybrid improvement over BM25 on this tiny lexical f
 |---|---|---|
 | Vector search | Exact NumPy scan | ANN index such as pgvector/HNSW, with measured recall tradeoffs |
 | Ingestion | Request-scoped work | Durable queue, worker pool, progress and retry state |
-| Authorization | Optional shared token | Per-user authentication and per-document grants before retrieval |
+| Authorization | Private per-account libraries | Explicit document sharing if required |
 | Parsing | In-process bounded parsing | Isolated workers with CPU, memory, and wall-clock limits |
 | Quality | RRF + heuristic gate | Reranking, calibrated thresholds, held-out claim-support review |
 | Observability | JSON logs and timings | Central metrics, traces, error budgets, cost accounting |

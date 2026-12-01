@@ -2,6 +2,7 @@ from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -17,7 +18,9 @@ class Settings(BaseSettings):
     chat_model: str = "qwen2.5:3b"
     embed_model: str = "nomic-embed-text"
     openai_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="OPENAI_API_KEY")
-    api_token: SecretStr = SecretStr("")
+    public_origin: str = ""
+    google_client_id: str = ""
+    pdf_parser_url: str = ""
     chunk_words: int = Field(default=220, ge=40, le=500)
     chunk_overlap: int = Field(default=40, ge=0)
     top_k: int = Field(default=5, ge=1, le=10)
@@ -33,6 +36,11 @@ class Settings(BaseSettings):
             raise ValueError("chunk_overlap must be less than chunk_words")
         if self.provider == "openai" and not self.openai_api_key.get_secret_value():
             raise ValueError("OPENAI_API_KEY is required for the openai provider")
+        if self.public_origin:
+            url = urlsplit(self.public_origin)
+            if (url.scheme != "https" or not url.hostname or url.username or url.password
+                    or url.path or url.query or url.fragment or self.public_origin != f"https://{url.netloc}"):
+                raise ValueError("RAG_PUBLIC_ORIGIN must be an HTTPS origin without a trailing slash")
         return self
 
     @cached_property

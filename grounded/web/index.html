@@ -10,9 +10,25 @@
 <body>
   <header class="topbar">
     <a class="brand" href="/"><span class="brandmark">g.</span>grounded<span class="brand-divider"></span><span class="brand-sub">Research workspace</span></a>
-    <div class="header-actions"><span id="provider-badge" class="badge">Connecting</span><a href="/docs" target="_blank" rel="noreferrer">API docs ↗</a></div>
+    <div class="header-actions"><button id="logout" class="secondary" hidden>Sign out</button><span hidden id="provider-badge" class="badge">Connecting</span><a href="/openapi.json" target="_blank" rel="noreferrer">API schema ↗</a></div>
   </header>
-  <div class="workspace">
+  <main id="auth" class="auth-card" hidden>
+    <h1 id="auth-title">Sign in</h1>
+    <p>Your account has its own document library.</p>
+    <div id="google-signin" aria-label="Sign in with Google"></div>
+    <form id="auth-form">
+      <label for="username">Username</label>
+      <input id="username" autocomplete="username" pattern="[A-Za-z0-9_-]{3,40}" minlength="3" maxlength="40" required>
+      <small>3–40 letters, numbers, underscores, or hyphens.</small>
+      <label for="password">Password</label>
+      <input id="password" type="password" minlength="12" maxlength="128" autocomplete="current-password" required>
+      <small id="password-hint" hidden>Use at least 12 characters. Save your password to keep access to your library.</small>
+      <button id="auth-submit" type="submit">Sign in</button>
+    </form>
+    <button id="auth-switch" class="text-button">Create an account</button>
+    <p id="auth-error" role="alert" hidden></p>
+  </main>
+  <div id="workspace" class="workspace" hidden>
     <aside class="sidebar">
       <div class="section-heading"><h2>Knowledge base</h2><span id="doc-count" class="count">0</span></div>
       <p class="muted small">Your sources. One place to ask.</p>
@@ -29,12 +45,11 @@
         <select id="strategy"><option value="hybrid">Hybrid · keyword + vector</option><option value="bm25">BM25 · keyword only</option><option value="dense">Vector only</option></select>
         <label class="field-label" for="top-k">Passages to retrieve <span id="top-k-value">5</span></label>
         <input id="top-k" type="range" min="1" max="10" value="5">
-        <details class="access"><summary>Access token</summary><label class="sr-only" for="access-token">API access token</label><input id="access-token" type="password" placeholder="Only if configured" autocomplete="off"><button id="connect" class="secondary">Connect</button><p class="small muted">Kept in this tab's memory only.</p></details>
         <div class="index-status"><span class="status-dot"></span><span id="index-status">Loading index</span></div>
       </div>
     </aside>
     <main>
-      <div class="main-heading"><span class="eyebrow">DOCUMENT INTELLIGENCE</span><span class="workspace-label">Personal workspace</span></div>
+      <div class="main-heading"><span class="eyebrow">DOCUMENT INTELLIGENCE</span><span id="workspace-name" class="workspace-label">Personal workspace</span></div>
       <section class="intro"><div class="overline">A little less searching.</div><h1>Answers with<br><em>something behind them.</em></h1><p>Ask a question across your documents.<br>Follow every answer back to its source.</p></section>
       <div id="mode-note" class="mode-note" hidden></div>
       <section class="question-area" aria-label="Ask your documents">

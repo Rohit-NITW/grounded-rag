@@ -1,0 +1,16 @@
+{
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 45s
+			idle 2m
+		}
+	}
+}
+
+{$GROUNDED_DOMAIN} {
+	request_body {
+		max_size 11MB
+	}
+	reverse_proxy app:8000
+}

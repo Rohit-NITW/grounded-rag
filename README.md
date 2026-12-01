@@ -1,12 +1,20 @@
 # Grounded
 
-**A document research assistant that shows the evidence behind its answers.**
+Grounded is a document question-answering app with a private library for each account. Upload a PDF, Markdown, or text file, ask a question, and open a citation to read the passage behind the answer.
 
-Upload a PDF, Markdown file, or text document, ask a question, and inspect the passages used to answer it. Grounded combines BM25 keyword retrieval with vector similarity, supports local or hosted LLMs, and includes a reproducible retrieval benchmark.
+**[Open the Railway demo](https://grounded-production-0e85ac4d.up.railway.app/)** · [Architecture](docs/ARCHITECTURE.md) · [Self-hosting](docs/PUBLIC_DEPLOYMENT.md)
 
-Built as an inspectable portfolio project: the retrieval algorithm, storage layer, provider adapters, and evaluation code are small enough to explain in an interview.
+### Try a question
 
-**Stack:** Python · FastAPI · SQLite · NumPy · Ollama / OpenAI · HTML/CSS/JavaScript · Docker · GitHub Actions
+1. Create an account in the demo and upload a document. For a quick example, download the [sample data protection policy](samples/data-protection.md) and upload it.
+2. Ask **“How often do production database backups run?”**
+3. Open the citation for the six-hour schedule and read the source passage. Your account's library starts empty and contains the documents you upload.
+
+### How it works
+
+The FastAPI backend resolves the signed-in account and opens its SQLite document index. It splits uploaded text into overlapping passages and records the filename and page for each passage. Hybrid retrieval combines BM25 keyword ranking with vector similarity. In the local RAG configuration, Ollama generates a cited answer from the retrieved passages. The public Railway demo uses lightweight word vectors and returns excerpts from the source text.
+
+**Built with** Python, FastAPI, SQLite, NumPy, Ollama, HTML, CSS, JavaScript, and Docker.
 
 ## Start here
 
@@ -17,7 +25,6 @@ python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 cp .env.example .env
-python -m grounded ingest samples
 python -m grounded serve
 ```
 
@@ -30,9 +37,9 @@ Copy-Item .env.example .env
 
 Open **http://127.0.0.1:8000**. Interactive API documentation is at **http://127.0.0.1:8000/docs**.
 
-Try: “What is the procedure for a production rollback?” or “How long are backups retained?” The six included documents describe a fictional engineering organization, Northstar.
+Choose **Create an account**, then upload the files from `samples/` into your private library. Try “What is the procedure for a production rollback?” or “How long are backups retained?” The six included documents describe a fictional engineering organization, Northstar.
 
-**The default `demo` mode is an extractive preview, not an LLM.** It runs without model downloads or API credentials. It uses lexical feature hashes and returns matching sentences verbatim. For a resume demo of actual RAG with an LLM, complete one of the next two setups.
+The default `demo` configuration runs locally without model downloads or API credentials. To generate answers with a language model on your machine, configure Ollama below.
 
 ## Run with a real local LLM
 
@@ -89,8 +96,8 @@ The model names are configurable examples, not a guarantee of future availabilit
 - Ollama and OpenAI adapters with normalized embeddings, bounded requests, structured answers, and token counts.
 - Per-claim source references; unknown citation IDs cause abstention instead of displaying the answer.
 - A responsive research UI with upload, source selection, evidence cards, retrieval scores, and Markdown export.
-- CLI commands, typed REST endpoints, request IDs, timing metrics, and optional shared-token access.
-- A 24-question evaluation set, strategy comparison, 42 automated tests, optional browser test, and CI configuration.
+- CLI commands, typed REST endpoints, request IDs, timing metrics, and account-scoped access.
+- A 24-question evaluation set, strategy comparison, automated tests, optional browser test, and CI configuration.
 - Dockerfile, Compose configuration, sample corpus, architecture notes, demo script, and resume/interview guide.
 
 ## Architecture
@@ -118,7 +125,7 @@ flowchart TD
 | `grounded/retrieval.py` | Tokenization, BM25, cosine scoring, rank fusion, relevance gate |
 | `grounded/providers.py` | Demo, Ollama, and OpenAI embedding/generation adapters |
 | `grounded/service.py` | Orchestrate ingestion, retrieval, generation, citation checks |
-| `grounded/api.py` | REST API, request size limits, optional authentication, static UI |
+| `grounded/api.py` | REST API, request size limits, session authentication, private workspaces, static UI |
 | `grounded/evaluate.py` | Build a fresh evaluation index and compare strategies |
 | `grounded/web/` | Browser interface; no frontend dependencies |
 | `tests/` | Unit, integration, HTTP contract, and failure-path tests |
@@ -191,7 +198,6 @@ For the extractive preview:
 
 ```bash
 docker compose up -d --build
-docker compose exec app python -m grounded ingest samples
 ```
 
 For local LLM mode, set the Ollama entries in `.env`, then:
@@ -200,7 +206,6 @@ For local LLM mode, set the Ollama entries in `.env`, then:
 docker compose --profile local up -d --build
 docker compose exec ollama ollama pull qwen2.5:3b
 docker compose exec ollama ollama pull nomic-embed-text
-docker compose exec app python -m grounded ingest samples
 ```
 
 The app connects to `http://ollama:11434` inside Compose. The Ollama container is CPU-only in this configuration; GPU setup is machine-specific. The service listens on localhost port 8000 and persists indexes in a named volume. `docker compose down` stops services while keeping data. Do not add `-v` unless you intend to delete the volumes.
@@ -220,16 +225,12 @@ The container runs as a non-root user with a read-only filesystem and a writable
 | POST | `/api/ask` | Return an answer, source passages, timings, and usage |
 
 ```bash
-curl -X POST http://127.0.0.1:8000/api/ask \
-  -H 'Content-Type: application/json' \
-  -d '{"question":"How long are backups retained?","strategy":"hybrid","top_k":5}'
-
 python -m grounded ingest /path/to/documents
 python -m grounded ask "What is the rollback procedure?" --strategy hybrid
 python -m grounded documents
 ```
 
-Set `RAG_API_TOKEN` to protect `/api/*`, then add `Authorization: Bearer YOUR_TOKEN` to API requests or enter the token under **Access token** in the UI. It stays in the tab's memory. The health route, static UI, and API schema remain public. Mobile users can expand **Search settings**. A shared token is a small-project access gate, not individual user accounts or tenant isolation.
+The web API requires an account session. Register or log in with a JSON username and password at `POST /api/auth/register` or `POST /api/auth/login`. Keep the returned cookie and include `X-Grounded-Request: 1` on every write, search and question request. `GET /api/auth/session` reports the current account. `POST /api/auth/logout` revokes the session. The operator CLI uses the separate original local index. To import a document for a web account, sign in as its owner and upload it.
 
 Questions are standalone. Earlier questions are not sent as conversation history. Include the relevant subject explicitly when asking a follow-up.
 
@@ -249,23 +250,17 @@ Questions are standalone. Earlier questions are not sent as conversation history
 | `RAG_MAX_DOCUMENT_CHARS` | `500000` | Maximum extracted characters per document |
 | `RAG_MAX_CHUNKS` | `10000` | Maximum passages per index |
 | `RAG_REQUEST_TIMEOUT` | `120` | Timeout in seconds for each provider HTTP operation |
-| `RAG_API_TOKEN` | Empty | Optional shared token |
+| `RAG_PUBLIC_ORIGIN` | Empty (loopback development) | Full HTTPS origin for public deployments |
 
 PDFs are limited to 200 pages. Scanned documents require external OCR; encrypted PDFs are rejected. Chunks also have a 6,000-character ceiling. This is not exact model token accounting; dense non-English text or large retrieval contexts may still require a smaller chunk size / top-k for the selected model.
 
 ## Scope and next steps
 
-This is a complete **single-user portfolio application**, not a hardened public document-hosting service. SQLite and exact vector scans make setup simple and algorithms inspectable. Both retrieval branches scan the selected corpus, so query work grows with the number of passages. The 10,000-passage cap is a guard, not a measured throughput target.
-
-Before exposing this app to untrusted users, add per-user authorization, rate limiting, parser isolation, network/time/resource budgets, TLS, and operational monitoring. Parsing and embedding are synchronous jobs in worker threads; high-volume ingestion needs a task queue. Uploaded PDFs can still consume significant parser memory. Document content is stored unencrypted in SQLite. Deletion removes indexed rows, but does not promise forensic erasure from SQLite journals, backups, or old provider-specific indexes.
+The web application supports separate user libraries on one host. Each account and embedding configuration has its own SQLite index. Retrieval scans the current account’s index. Storage capacity, model latency and concurrent uploads should be measured on the deployment host. The public Compose setup includes a size- and time-limited PDF service and an HTTPS proxy. See the [deployment guide](docs/PUBLIC_DEPLOYMENT.md) for limits, backups and launch checks.
 
 Prompt instructions treat evidence as untrusted, and the UI renders model/source text as text rather than HTML. Those controls reduce specific risks; they do not prove prompt-injection resistance. The model can still make unsupported claims with valid citation IDs. There is no entailment verifier, reranker, OCR, ANN vector database, streaming output, or multi-turn query rewriting in this version.
 
 Good extensions include pgvector/HNSW for large indexes, cross-encoder reranking, a human-labeled factual support benchmark, authenticated collections, and asynchronous ingestion. Choose one extension you can measure and explain.
-
-## Present it on your resume
-
-See [RESUME_AND_INTERVIEW.md](docs/RESUME_AND_INTERVIEW.md) for honest resume bullets, a five-minute demonstration, interview questions, and a plan for making the project your own. Understand and customize the code before claiming it as your experience. Use only measurements you reproduce.
 
 ## API references
 

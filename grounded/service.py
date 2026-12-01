@@ -1,10 +1,14 @@
 import hashlib
+import json
 import time
+from pathlib import Path
+
+import httpx
 
 from .config import Settings
 from .ingestion import DocumentError, make_chunks, parse_document
 from .models import Answer, Query, Source
-from .providers import Provider
+from .providers import Provider, ProviderError
 from .retrieval import retrieve
 from .store import Store
 
@@ -23,7 +27,7 @@ class RAGService:
         digest = hashlib.sha256(content).hexdigest()
         if self.store.contains(digest):
             return {"document_id": digest, "duplicate": True, "chunks_added": 0}
-        pages = parse_document(filename, content, self.settings.max_document_chars)
+        pages = self._pages(filename, content)
         document_id, chunks = make_chunks(filename, content, pages, self.settings.chunk_words,
                                           self.settings.chunk_overlap)
         if len(chunks) > self.settings.max_chunks:
@@ -32,6 +36,36 @@ class RAGService:
         added = self.store.add(document_id, chunks, vectors, len(content))
         return {"document_id": document_id, "duplicate": not added,
                 "chunks_added": len(chunks) if added else 0}
+
+    def _pages(self, filename: str, content: bytes) -> list[tuple[int, str]]:
+        if Path(filename).suffix.lower() != ".pdf" or not (self.settings.pdf_parser_url or self.settings.public_origin):
+            return parse_document(filename, content, self.settings.max_document_chars)
+        url = self.settings.pdf_parser_url
+        if not url:
+            raise ProviderError("PDF processing is unavailable. Contact the site operator.")
+        try:
+            with httpx.Client(timeout=25, trust_env=False) as client:
+                with client.stream("POST", url.rstrip("/") + "/extract", content=content) as response:
+                    if response.status_code == 429:
+                        raise ProviderError("PDF parser is busy. Try again shortly.")
+                    if response.status_code in {413, 422}:
+                        raise DocumentError("Could not extract this PDF. Use an unlocked text PDF within the size limits.")
+                    response.raise_for_status()
+                    output = bytearray()
+                    for block in response.iter_bytes():
+                        if len(output) + len(block) > 8_000_000:
+                            raise DocumentError("Extracted PDF exceeds the document size limit")
+                        output.extend(block)
+            pages = json.loads(output)["pages"]
+            if (not isinstance(pages, list) or not 1 <= len(pages) <= 200
+                    or any(not isinstance(row, list) or len(row) != 2 or type(row[0]) is not int
+                           or not 1 <= row[0] <= 200 or not isinstance(row[1], str) for row in pages)):
+                raise ProviderError("PDF parser returned an invalid response")
+            if sum(len(text) for _, text in pages) > self.settings.max_document_chars:
+                raise DocumentError("Extracted text exceeds the document size limit")
+            return [(number, text) for number, text in pages]
+        except (httpx.HTTPError, KeyError, TypeError, json.JSONDecodeError) as error:
+            raise ProviderError("PDF processing is unavailable. Try again later.") from error
 
     def search(self, query: Query) -> list[Source]:
         rows, vectors = self.store.snapshot(query.document_ids)

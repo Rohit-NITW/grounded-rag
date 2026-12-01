@@ -7,3 +7,5 @@ pydantic-settings==2.15.0
 python-multipart==0.0.32
 pypdf==6.21.4
 python-dotenv==1.2.2
+google-auth[requests]==2.63.1
+CacheControl==0.15.0

@@ -4,12 +4,12 @@ services:
     ports:
       - "127.0.0.1:8000:8000"
     environment:
+      RAG_GOOGLE_CLIENT_ID: ${RAG_GOOGLE_CLIENT_ID:-}
       RAG_PROVIDER: ${RAG_PROVIDER:-demo}
       RAG_CHAT_MODEL: ${RAG_CHAT_MODEL:-qwen2.5:3b}
       RAG_EMBED_MODEL: ${RAG_EMBED_MODEL:-nomic-embed-text}
       RAG_OLLAMA_URL: http://ollama:11434
       RAG_DATA_DIR: /app/data
-      RAG_API_TOKEN: ${RAG_API_TOKEN:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       RAG_CHUNK_WORDS: ${RAG_CHUNK_WORDS:-220}
       RAG_CHUNK_OVERLAP: ${RAG_CHUNK_OVERLAP:-40}

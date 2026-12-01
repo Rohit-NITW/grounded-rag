@@ -13,12 +13,15 @@ from grounded.providers import ProviderError
 class APITests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        settings = Settings(_env_file=None, provider="demo", data_dir=Path(self.temp.name), api_token="test-token",
+        settings = Settings(_env_file=None, provider="demo", data_dir=Path(self.temp.name),
                             max_upload_bytes=2048)
         self.app = create_app(settings)
-        self.client = TestClient(self.app)
+        self.client = TestClient(self.app, base_url="http://localhost")
         self.client.__enter__()
-        self.headers = {"Authorization": "Bearer test-token"}
+        self.headers = {"X-Grounded-Request": "1"}
+        self.credentials = {"username": "reader", "password": "private-test-password"}
+        response = self.client.post("/api/auth/register", json=self.credentials, headers=self.headers)
+        self.assertEqual(response.status_code, 201)
 
     def tearDown(self):
         self.client.__exit__(None, None, None)
@@ -32,6 +35,7 @@ class APITests(unittest.TestCase):
         home = self.client.get("/")
         self.assertEqual(home.status_code, 200)
         self.assertIn("frame-ancestors 'none'", home.headers["Content-Security-Policy"])
+        self.client.cookies.clear()
         self.assertEqual(self.client.get("/api/documents").status_code, 401)
         self.assertEqual(self.client.get("/api/config", headers={"Authorization": "Bearer wrong"}).status_code, 401)
 
@@ -69,7 +73,7 @@ class APITests(unittest.TestCase):
         self.assertEqual(result.status_code, 413)
 
     def test_provider_failure_is_actionable(self):
-        with patch.object(self.app.state.service.provider, "embed", side_effect=ProviderError("Model unavailable")):
+        with patch.object(self.app.state.provider, "embed", side_effect=ProviderError("Model unavailable")):
             result = self.upload()
         self.assertEqual(result.status_code, 502)
         self.assertEqual(result.json()["detail"], "Model unavailable")

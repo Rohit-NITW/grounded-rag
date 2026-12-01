@@ -1,6 +1,6 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const state = { token: "", documents: [], selected: new Set(), answer: null, busy: false, configured: false };
+const state = { user: null, documents: [], selected: new Set(), answer: null, busy: false, configured: false };
 const element = (tag, className, text) => {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -9,9 +9,15 @@ const element = (tag, className, text) => {
 };
 
 async function api(path, options = {}) {
-  const headers = { ...options.headers };
-  if (state.token) headers.Authorization = `Bearer ${state.token}`;
+  const headers = { "X-Grounded-Request": "1", ...options.headers };
+  if (state.user) headers["X-Grounded-Account"] = state.user.id;
   const response = await fetch(path, { ...options, headers });
+  if (response.status === 401 && state.user) {
+    $("workspace").hidden = true;
+    location.reload();
+    throw new Error("Your session has changed.");
+  }
+  if (response.status === 204) return null;
   let data;
   try { data = await response.json(); } catch { throw new Error(`Server returned HTTP ${response.status}`); }
   if (!response.ok) {
@@ -34,8 +40,11 @@ async function refresh() {
     state.configured = true;
   }
   $("provider-badge").textContent = config.provider === "demo" ? "● Extractive preview" : `● ${config.provider} · ${config.model}`;
-  $("mode-note").hidden = config.provider !== "demo";
+  $("mode-note").hidden = config.provider === "ollama";
   $("mode-note").textContent = "DEMO MODE · Showing matching excerpts with lexical hash vectors. Select Ollama or OpenAI in .env and re-index to use neural embeddings and LLM answers.";
+  if (config.provider === "openai") {
+    $("mode-note").textContent = "This workspace sends documents and questions to OpenAI for processing.";
+  }
   $("upload-hint").textContent = `PDF, TXT, MD · ${config.max_upload_mb} MB per file`;
   state.documents = data.documents;
   const existing = new Set(state.documents.map(d => d.id));
@@ -45,7 +54,7 @@ async function refresh() {
   $("index-status").textContent = `${state.documents.length} documents · ${chunks} passages`;
   $("document-list").replaceChildren();
   if (!state.documents.length) {
-    $("document-list").append(element("p", "small muted", "No sources yet. Upload a file, or run the sample ingestion command in the README."));
+    $("document-list").append(element("p", "small muted", "Your library is empty. Upload your first document to ask a question."));
   }
   state.documents.forEach(doc => {
     const row = element("div", "document");
@@ -142,7 +151,6 @@ $("toggle-settings").addEventListener("click", () => {
   const expanded = document.querySelector(".sidebar").classList.toggle("settings-open");
   $("toggle-settings").setAttribute("aria-expanded", String(expanded));
 });
-$("connect").addEventListener("click", async () => { state.token = $("access-token").value.trim(); $("error").hidden = true; try { await refresh(); } catch (error) { showError(error); } });
 $("export-answer").addEventListener("click", () => {
   if (!state.answer) return;
   const r = state.answer;
@@ -150,4 +158,103 @@ $("export-answer").addEventListener("click", () => {
   const url = URL.createObjectURL(new Blob([content], { type: "text/markdown;charset=utf-8" }));
   const link = element("a"); link.href = url; link.download = "grounded-answer.md"; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
-refresh().catch(error => { $("provider-badge").textContent = "Connection needed"; $("index-status").textContent = "Unable to load index"; document.querySelector(".access").open = true; showError(error); });
+let registering = false;
+const accountEvents = new BroadcastChannel("grounded-account");
+accountEvents.onmessage = () => {
+  $("workspace").hidden = true;
+  location.reload();
+};
+
+$("auth-switch").addEventListener("click", () => {
+  registering = !registering;
+  $("auth-title").textContent = registering ? "Create an account" : "Sign in";
+  $("auth-submit").textContent = $("auth-title").textContent;
+  $("auth-switch").textContent = registering ? "Back to sign in" : "Create an account";
+  $("password").autocomplete = registering ? "new-password" : "current-password";
+  $("password-hint").hidden = !registering;
+  $("auth-error").hidden = true;
+});
+
+function accountError(error) {
+  $("auth-error").textContent = error.message;
+  $("auth-error").hidden = false;
+}
+
+$("auth-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  $("auth-submit").disabled = true;
+  try {
+    await api(registering ? "/api/auth/register" : "/api/auth/login", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: $("username").value, password: $("password").value })
+    });
+    $("password").value = "";
+    accountEvents.postMessage("changed");
+    location.reload();
+  } catch (error) {
+    accountError(error);
+  } finally {
+    $("auth-submit").disabled = false;
+  }
+});
+
+$("logout").addEventListener("click", async () => {
+  try {
+    await api("/api/auth/logout", { method: "POST" });
+    $("workspace").hidden = true;
+    accountEvents.postMessage("changed");
+    location.reload();
+  } catch (error) { showError(error); }
+});
+
+window.addEventListener("pageshow", event => {
+  if (event.persisted) {
+    $("workspace").hidden = true;
+    location.reload();
+  }
+});
+
+async function loadGoogleButton(clientId) {
+  const { nonce } = await api("/api/auth/google/challenge", { method: "POST" });
+  const script = document.createElement("script");
+  script.src = "https://accounts.google.com/gsi/client";
+  script.async = true;
+  script.onerror = () => accountError(new Error("Google sign-in could not load. Reload to try again."));
+  script.onload = () => {
+    google.accounts.id.initialize({
+      client_id: clientId, nonce, auto_select: false,
+      callback: async ({ credential }) => {
+        try {
+          await api("/api/auth/google", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ credential })
+          });
+          accountEvents.postMessage("changed");
+          location.reload();
+        } catch (error) { accountError(error); }
+      }
+    });
+    google.accounts.id.renderButton($("google-signin"), { type: "standard", size: "large" });
+  };
+  document.head.append(script);
+}
+
+async function loadWorkspace() {
+  const { user, google_client_id } = await api("/api/auth/session");
+  state.user = user;
+  if (!user) {
+    $("auth").hidden = false;
+    if (google_client_id) await loadGoogleButton(google_client_id);
+    return;
+  }
+  $("workspace-name").textContent = user.username;
+  $("logout").hidden = false;
+  $("provider-badge").hidden = false;
+  $("workspace").hidden = false;
+  await refresh();
+}
+
+loadWorkspace().catch(error => {
+  if (state.user) showError(error);
+  else { $("auth").hidden = false; accountError(error); }
+});
